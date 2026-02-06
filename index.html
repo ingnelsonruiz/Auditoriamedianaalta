@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DUSAKAWI EPSI - Auditoría Médica</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .card {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
+        }
+        .stat-card {
+            background: linear-gradient(135deg, var(--color-start) 0%, var(--color-end) 100%);
+            color: white;
+            border-radius: 12px;
+            padding: 24px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+            transition: transform 0.2s;
+        }
+        .btn-primary:hover {
+            transform: translateY(-2px);
+        }
+        .tab-button {
+            padding: 12px 24px;
+            border: none;
+            background: transparent;
+            cursor: pointer;
+            font-weight: 600;
+            color: #64748b;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s;
+        }
+        .tab-button.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+        .progress-bar {
+            height: 8px;
+            background: #e2e8f0;
+            border-radius: 999px;
+            overflow: hidden;
+        }
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            transition: width 0.3s;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // API Base URL - Cambiar según tu configuración
+        const API_URL = 'http://localhost:8080/api';
+
+        function App() {
+            const [file, setFile] = useState(null);
+            const [loading, setLoading] = useState(false);
+            const [progress, setProgress] = useState(0);
+            const [data, setData] = useState(null);
+            const [activeTab, setActiveTab] = useState('overview');
+
+            const handleFileChange = (e) => {
+                setFile(e.target.files[0]);
+            };
+
+            const uploadAndAnalyze = async () => {
+                if (!file) return;
+                
+                setLoading(true);
+                setProgress(0);
+                
+                const formData = new FormData();
+                formData.append('file', file);
+
+                try {
+                    // Simular progreso
+                    const progressInterval = setInterval(() => {
+                        setProgress(prev => Math.min(prev + 10, 90));
+                    }, 500);
+
+                    const response = await fetch(`${API_URL}/analysis/upload`, {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    clearInterval(progressInterval);
+                    setProgress(100);
+
+                    const result = await response.json();
+                    setData(result);
+                } catch (error) {
+                    console.error('Error:', error);
+                    alert('Error al procesar el archivo');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const exportToExcel = () => {
+                if (!data) return;
+
+                // Crear libro de Excel con múltiples hojas
+                const wb = XLSX.utils.book_new();
+
+                // Hoja 1: Resumen General
+                const summaryData = [
+                    ['Métrica', 'Valor'],
+                    ['Total Pacientes', data.totalPatients],
+                    ['Servicios Domiciliarios', data.totalServices],
+                    ['Costo Total', data.totalCost],
+                    ['Transiciones Críticas', data.transitions?.length || 0]
+                ];
+                const ws1 = XLSX.utils.aoa_to_sheet(summaryData);
+                XLSX.utils.book_append_sheet(wb, ws1, 'Resumen');
+
+                // Hoja 2: Grupos Etarios
+                const ageData = data.ageDistribution.map(item => ({
+                    'Grupo': item.name,
+                    'Pacientes': item.value,
+                    'Porcentaje': ((item.value / data.totalPatients) * 100).toFixed(2) + '%'
+                }));
+                const ws2 = XLSX.utils.json_to_sheet(ageData);
+                XLSX.utils.book_append_sheet(wb, ws2, 'Grupos Etarios');
+
+                // Hoja 3: Departamentos
+                const deptData = data.departments.map(dept => ({
+                    'Departamento': dept.name,
+                    'Pacientes': dept.patients,
+                    'Servicios': dept.total,
+                    'Costo Total': dept.cost,
+                    'Crónicos': dept.chronic,
+                    'Agudos': dept.acute
+                }));
+                const ws3 = XLSX.utils.json_to_sheet(deptData);
+                XLSX.utils.book_append_sheet(wb, ws3, 'Departamentos');
+
+                // Hoja 4: Transiciones
+                const transData = data.transitions.map((t, idx) => ({
+                    'Nro': idx + 1,
+                    'Identificación': t.id,
+                    'Nombre': t.nombre,
+                    'Edad': t.edad,
+                    'Hospitalizaciones': t.hospitalizaciones,
+                    'Clasificación': t.hospitalizaciones > 2 ? 'CRÍTICO' : 'SEGUIMIENTO',
+                    'Costo': t.costoTotal,
+                    'CIE-10_1': t.diagnosticos[0] || '',
+                    'CIE-10_2': t.diagnosticos[1] || '',
+                    'CIE-10_3': t.diagnosticos[2] || ''
+                }));
+                const ws4 = XLSX.utils.json_to_sheet(transData);
+                XLSX.utils.book_append_sheet(wb, ws4, 'Transiciones');
+
+                // Descargar
+                const fecha = new Date().toISOString().split('T')[0];
+                XLSX.writeFile(wb, `Auditoria_DUSAKAWI_${fecha}.xlsx`);
+            };
+
+            return (
+                <div className="min-h-screen p-8">
+                    <div className="max-w-7xl mx-auto">
+                        {/* Header */}
+                        <div className="text-center mb-8">
+                            <h1 className="text-5xl font-black text-white mb-2">
+                                🏥 DUSAKAWI EPSI
+                            </h1>
+                            <p className="text-xl text-white/90">
+                                Auditoría de Mediana y Alta Complejidad
+                            </p>
+                            <p className="text-white/70 mt-2">
+                                Análisis de Cohortes - Enfoque Domiciliario
+                            </p>
+                        </div>
+
+                        {/* Upload Section */}
+                        <div className="card p-8 mb-8">
+                            <div className="flex items-center gap-4">
+                                <input
+                                    type="file"
+                                    accept=".csv"
+                                    onChange={handleFileChange}
+                                    className="flex-1 p-3 border-2 border-gray-300 rounded-lg"
+                                />
+                                <button
+                                    onClick={uploadAndAnalyze}
+                                    disabled={!file || loading}
+                                    className="btn-primary"
+                                >
+                                    {loading ? '⏳ Procesando...' : '🚀 Analizar'}
+                                </button>
+                                {data && (
+                                    <button
+                                        onClick={exportToExcel}
+                                        className="btn-primary"
+                                        style={{background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)'}}
+                                    >
+                                        📊 Exportar Excel
+                                    </button>
+                                )}
+                            </div>
+
+                            {loading && (
+                                <div className="mt-4">
+                                    <div className="flex justify-between text-sm mb-2">
+                                        <span>Procesando archivo...</span>
+                                        <span className="font-bold">{progress}%</span>
+                                    </div>
+                                    <div className="progress-bar">
+                                        <div className="progress-fill" style={{width: `${progress}%`}}></div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Dashboard */}
+                        {data && (
+                            <>
+                                {/* KPI Cards */}
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+                                    <div className="stat-card" style={{'--color-start': '#3b82f6', '--color-end': '#2563eb'}}>
+                                        <div className="text-sm opacity-90 mb-2">👥 PACIENTES</div>
+                                        <div className="text-4xl font-black">{data.totalPatients?.toLocaleString()}</div>
+                                        <div className="text-xs opacity-75 mt-2">{data.totalServices?.toLocaleString()} servicios</div>
+                                    </div>
+
+                                    <div className="stat-card" style={{'--color-start': '#10b981', '--color-end': '#059669'}}>
+                                        <div className="text-sm opacity-90 mb-2">💰 COSTO TOTAL</div>
+                                        <div className="text-3xl font-black">
+                                            ${(data.totalCost / 1000000).toFixed(1)}M
+                                        </div>
+                                        <div className="text-xs opacity-75 mt-2">Domiciliario</div>
+                                    </div>
+
+                                    <div className="stat-card" style={{'--color-start': '#f59e0b', '--color-end': '#d97706'}}>
+                                        <div className="text-sm opacity-90 mb-2">🔄 TRANSICIONES</div>
+                                        <div className="text-4xl font-black">{data.transitions?.length || 0}</div>
+                                        <div className="text-xs opacity-75 mt-2">Casa → Hospital</div>
+                                    </div>
+
+                                    <div className="stat-card" style={{'--color-start': '#ef4444', '--color-end': '#dc2626'}}>
+                                        <div className="text-sm opacity-90 mb-2">🚨 CRÍTICOS</div>
+                                        <div className="text-4xl font-black">
+                                            {data.transitions?.filter(t => t.hospitalizaciones > 2).length || 0}
+                                        </div>
+                                        <div className="text-xs opacity-75 mt-2">>2 hospitalizaciones</div>
+                                    </div>
+                                </div>
+
+                                {/* Tabs */}
+                                <div className="card">
+                                    <div className="border-b flex gap-4 px-6">
+                                        <button
+                                            className={`tab-button ${activeTab === 'overview' ? 'active' : ''}`}
+                                            onClick={() => setActiveTab('overview')}
+                                        >
+                                            📊 Vista General
+                                        </button>
+                                        <button
+                                            className={`tab-button ${activeTab === 'departments' ? 'active' : ''}`}
+                                            onClick={() => setActiveTab('departments')}
+                                        >
+                                            🗺️ Departamentos
+                                        </button>
+                                        <button
+                                            className={`tab-button ${activeTab === 'transitions' ? 'active' : ''}`}
+                                            onClick={() => setActiveTab('transitions')}
+                                        >
+                                            🔄 Transiciones
+                                        </button>
+                                    </div>
+
+                                    <div className="p-6">
+                                        {activeTab === 'overview' && <OverviewTab data={data} />}
+                                        {activeTab === 'departments' && <DepartmentsTab data={data} />}
+                                        {activeTab === 'transitions' && <TransitionsTab data={data} />}
+                                    </div>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        function OverviewTab({ data }) {
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {/* Crónicos vs Agudos */}
+                    <div className="border rounded-lg p-6">
+                        <h3 className="text-xl font-bold mb-4">Clasificación Patológica</h3>
+                        <div className="space-y-4">
+                            <div>
+                                <div className="flex justify-between mb-2">
+                                    <span className="font-semibold">🔴 Crónicos</span>
+                                    <span className="font-bold">{data.chronicVsAcute[0]?.value.toLocaleString()}</span>
+                                </div>
+                                <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
+                                    <div 
+                                        className="h-full bg-red-500"
+                                        style={{width: `${data.chronicVsAcute[0]?.percentage}%`}}
+                                    ></div>
+                                </div>
+                            </div>
+                            <div>
+                                <div className="flex justify-between mb-2">
+                                    <span className="font-semibold">🔵 Agudos</span>
+                                    <span className="font-bold">{data.chronicVsAcute[1]?.value.toLocaleString()}</span>
+                                </div>
+                                <div className="h-3 bg-gray-200 rounded-full overflow-hidden">
+                                    <div 
+                                        className="h-full bg-blue-500"
+                                        style={{width: `${data.chronicVsAcute[1]?.percentage}%`}}
+                                    ></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Grupos Etarios */}
+                    <div className="border rounded-lg p-6">
+                        <h3 className="text-xl font-bold mb-4">Grupos Etarios</h3>
+                        <div className="space-y-3">
+                            {data.ageDistribution?.map((item, idx) => (
+                                <div key={idx} className="flex justify-between items-center">
+                                    <span className="text-sm font-medium">{item.name}</span>
+                                    <span className="text-lg font-bold text-purple-600">{item.value.toLocaleString()}</span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Top Diagnósticos */}
+                    <div className="border rounded-lg p-6 md:col-span-2">
+                        <h3 className="text-xl font-bold mb-4">Top 10 Diagnósticos</h3>
+                        <div className="overflow-x-auto">
+                            <table className="w-full">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        <th className="px-4 py-3 text-left">#</th>
+                                        <th className="px-4 py-3 text-left">Categoría</th>
+                                        <th className="px-4 py-3 text-center">Casos</th>
+                                        <th className="px-4 py-3 text-right">Costo</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y">
+                                    {data.topDiagnoses?.slice(0, 10).map((diag, idx) => (
+                                        <tr key={idx} className="hover:bg-gray-50">
+                                            <td className="px-4 py-3 font-bold">{idx + 1}</td>
+                                            <td className="px-4 py-3">{diag.name}</td>
+                                            <td className="px-4 py-3 text-center font-semibold">{diag.count.toLocaleString()}</td>
+                                            <td className="px-4 py-3 text-right text-green-600 font-semibold">
+                                                ${(diag.cost / 1000000).toFixed(2)}M
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function DepartmentsTab({ data }) {
+            return (
+                <div className="space-y-6">
+                    {data.departments?.map((dept, idx) => (
+                        <div key={idx} className="border-2 border-gray-200 rounded-lg p-6 hover:border-blue-300 transition">
+                            <div className="flex justify-between items-start mb-4">
+                                <h3 className="text-2xl font-bold">{dept.name}</h3>
+                                <span className="px-4 py-2 bg-blue-100 text-blue-700 rounded-full font-bold">
+                                    {dept.patients} pacientes
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                <div className="text-center p-4 bg-blue-50 rounded-lg">
+                                    <div className="text-sm text-gray-600 mb-1">Servicios</div>
+                                    <div className="text-3xl font-black text-blue-600">{dept.total.toLocaleString()}</div>
+                                </div>
+                                <div className="text-center p-4 bg-green-50 rounded-lg">
+                                    <div className="text-sm text-gray-600 mb-1">Costo</div>
+                                    <div className="text-2xl font-black text-green-600">
+                                        ${(dept.cost / 1000000).toFixed(1)}M
+                                    </div>
+                                </div>
+                                <div className="text-center p-4 bg-red-50 rounded-lg">
+                                    <div className="text-sm text-gray-600 mb-1">Crónicos</div>
+                                    <div className="text-3xl font-black text-red-600">{dept.chronic.toLocaleString()}</div>
+                                </div>
+                                <div className="text-center p-4 bg-purple-50 rounded-lg">
+                                    <div className="text-sm text-gray-600 mb-1">Agudos</div>
+                                    <div className="text-3xl font-black text-purple-600">{dept.acute.toLocaleString()}</div>
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        }
+
+        function TransitionsTab({ data }) {
+            const [filter, setFilter] = useState('all');
+
+            const filteredData = useMemo(() => {
+                if (!data.transitions) return [];
+                if (filter === 'critical') return data.transitions.filter(t => t.hospitalizaciones > 2);
+                if (filter === 'followup') return data.transitions.filter(t => t.hospitalizaciones <= 2);
+                return data.transitions;
+            }, [data.transitions, filter]);
+
+            return (
+                <div>
+                    {/* Filtros */}
+                    <div className="flex gap-3 mb-6">
+                        <button
+                            onClick={() => setFilter('all')}
+                            className={`px-6 py-3 rounded-lg font-semibold transition ${
+                                filter === 'all' 
+                                    ? 'bg-blue-600 text-white' 
+                                    : 'bg-gray-200 text-gray-700'
+                            }`}
+                        >
+                            Todos ({data.transitions?.length || 0})
+                        </button>
+                        <button
+                            onClick={() => setFilter('critical')}
+                            className={`px-6 py-3 rounded-lg font-semibold transition ${
+                                filter === 'critical' 
+                                    ? 'bg-red-600 text-white' 
+                                    : 'bg-gray-200 text-gray-700'
+                            }`}
+                        >
+                            🚨 Críticos ({data.transitions?.filter(t => t.hospitalizaciones > 2).length || 0})
+                        </button>
+                        <button
+                            onClick={() => setFilter('followup')}
+                            className={`px-6 py-3 rounded-lg font-semibold transition ${
+                                filter === 'followup' 
+                                    ? 'bg-orange-600 text-white' 
+                                    : 'bg-gray-200 text-gray-700'
+                            }`}
+                        >
+                            ⚠️ Seguimiento ({data.transitions?.filter(t => t.hospitalizaciones <= 2).length || 0})
+                        </button>
+                    </div>
+
+                    {/* Lista de Transiciones */}
+                    <div className="space-y-4">
+                        {filteredData.map((patient, idx) => (
+                            <div 
+                                key={idx}
+                                className={`border-2 rounded-lg p-6 ${
+                                    patient.hospitalizaciones > 2 
+                                        ? 'border-red-300 bg-red-50' 
+                                        : 'border-orange-200 bg-orange-50'
+                                }`}
+                            >
+                                <div className="flex justify-between items-start mb-4">
+                                    <div>
+                                        <div className="flex items-center gap-3 mb-2">
+                                            <h3 className="text-xl font-bold">{patient.nombre}</h3>
+                                            <span className={`px-3 py-1 rounded-full text-sm font-bold ${
+                                                patient.hospitalizaciones > 2 
+                                                    ? 'bg-red-600 text-white' 
+                                                    : 'bg-orange-600 text-white'
+                                            }`}>
+                                                {patient.hospitalizaciones > 2 ? '🚨 CRÍTICO' : '⚠️ SEGUIMIENTO'}
+                                            </span>
+                                        </div>
+                                        <div className="flex gap-4 text-sm text-gray-600">
+                                            <span>📋 CC: {patient.id}</span>
+                                            <span>👤 {patient.edad} años</span>
+                                            <span>💰 ${(patient.costoTotal / 1000000).toFixed(2)}M</span>
+                                        </div>
+                                    </div>
+                                    <div className="text-center bg-white rounded-lg p-4 border-2 border-red-500">
+                                        <div className="text-4xl font-black text-red-600">{patient.hospitalizaciones}</div>
+                                        <div className="text-xs text-gray-600">ingresos</div>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div className="bg-white rounded-lg p-4 border">
+                                        <div className="text-sm font-semibold mb-2">🩺 Diagnósticos CIE-10</div>
+                                        <div className="flex flex-wrap gap-2">
+                                            {patient.diagnosticos.map((dx, i) => (
+                                                <span key={i} className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-mono">
+                                                    {dx}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-white rounded-lg p-4 border">
+                                        <div className="text-sm font-semibold mb-2">💊 Servicios</div>
+                                        <div className="space-y-1 text-sm">
+                                            {patient.servicios.map((serv, i) => (
+                                                <div key={i}>• {serv}</div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Timeline */}
+                                {patient.timeline && patient.timeline.length > 0 && (
+                                    <div className="mt-4 bg-white rounded-lg p-4 border">
+                                        <div className="text-sm font-semibold mb-3">📅 Línea de Tiempo</div>
+                                        <div className="space-y-3">
+                                            {patient.timeline.map((event, i) => (
+                                                <div 
+                                                    key={i}
+                                                    className={`border-l-4 pl-4 py-2 ${
+                                                        event.ambito === 'Hospitalizacion' 
+                                                            ? 'border-red-500' 
+                                                            : 'border-green-500'
+                                                    }`}
+                                                >
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <span className="text-2xl">
+                                                            {event.ambito === 'Hospitalizacion' ? '🏥' : '🏠'}
+                                                        </span>
+                                                        <span className="font-bold">{event.ambito}</span>
+                                                    </div>
+                                                    <div className="text-sm text-gray-600">
+                                                        📅 {new Date(event.fecha).toLocaleDateString('es-CO')}
+                                                    </div>
+                                                    {event.cupsCum && (
+                                                        <div className="mt-2 bg-blue-50 p-2 rounded">
+                                                            <div className="font-mono font-bold text-blue-700 text-sm">
+                                                                📋 CUPS: {event.cupsCum}
+                                                            </div>
+                                                            <div className="text-xs text-gray-700 mt-1">
+                                                                {event.descripcionServicio}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // Render
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
